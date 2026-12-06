@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.Map;
 import java.util.UUID;
 
 @Slf4j
@@ -47,6 +48,35 @@ public class UserController {
             @RequestParam String city,
             @RequestParam(required = false) String street) {
         return userService.findUsersByLocation(city, street);
+    }
+
+    @Operation(summary = "Get users near coordinates",
+            description = "Returns users within radiusKm of the coordinates, or of the geocoded city/street centre. "
+                    + "Falls back to the exact city+street lookup when geocoding is unavailable.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "List of users within the radius")
+    })
+    @GetMapping("/nearby")
+    public Flux<UserLocationResponse> getUsersNearby(
+            @RequestParam(required = false) Double lat,
+            @RequestParam(required = false) Double lon,
+            @RequestParam(defaultValue = "5") double radiusKm,
+            @RequestParam(required = false) String city,
+            @RequestParam(required = false) String street,
+            @RequestParam(required = false) String country) {
+        return userService.findUsersNearby(lat, lon, radiusKm, city, street, country);
+    }
+
+    @Operation(summary = "Backfill geocoding",
+            description = "Geocodes registered users that have no coordinates yet. Safe to call repeatedly.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Backfill finished")
+    })
+    @PostMapping("/geocode/backfill")
+    public Mono<ResponseEntity<Map<String, Integer>>> backfillGeocoding(
+            @RequestParam(defaultValue = "false") boolean retryFailed) {
+        return userService.backfillGeocoding(retryFailed)
+                .map(processed -> ResponseEntity.ok(Map.of("processed", processed)));
     }
 
     @Operation(summary = "Get all recipients", description = "Returns all users with notification settings for operator broadcasts")

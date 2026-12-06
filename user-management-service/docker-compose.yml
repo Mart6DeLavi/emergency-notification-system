@@ -22,7 +22,7 @@ services:
       - user-data-management-net
 
   postgres:
-    image: postgres:15.2
+    image: postgis/postgis:15-3.3
     container_name: postgres-user-data
     environment:
       POSTGRES_DB: Sensa_User_Data_Management_Service

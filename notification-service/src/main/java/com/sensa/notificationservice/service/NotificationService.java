@@ -66,7 +66,7 @@ public class NotificationService {
 
         boolean areaTargeted = request.city() != null && !request.city().isBlank();
         List<UserLocationResponse> recipients = areaTargeted
-                ? userDataServiceClient.getRecipientsByLocation(request.city(), request.street())
+                ? userDataServiceClient.getRecipientsByLocation(request.city(), request.street(), request.radiusKm())
                 : userDataServiceClient.getAllRecipients();
 
         String deliveryContent = request.message().replace("\n", "<br>");

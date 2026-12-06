@@ -1,3 +1,5 @@
 databaseChangeLog:
   - include:
       file: db/changelog/changeset/user-data_V001_initial.sql
+  - include:
+      file: db/changelog/changeset/user-data_V002_postgis.sql

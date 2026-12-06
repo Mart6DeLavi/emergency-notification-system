@@ -23,6 +23,20 @@ spring:
     host: localhost
     port: 6379
 
+geocoder:
+  nominatim:
+    url: ${NOMINATIM_URL:https://nominatim.openstreetmap.org}
+    user-agent: ${NOMINATIM_USER_AGENT:Sensa-UserDataService/1.0 (emergency notification system)}
+    email: ${NOMINATIM_EMAIL:}
+    timeout: 5s
+    cache-ttl: 30m
+    cache-max-size: 1000
+    min-interval: 1s
+  backfill:
+    enabled: ${GEOCODER_BACKFILL_ENABLED:false}
+    initial-delay-ms: 600000
+    fixed-delay-ms: 3600000
+
 eureka:
   client:
     serviceUrl:

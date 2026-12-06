@@ -11,7 +11,7 @@ import reactor.core.publisher.Mono;
 @Repository
 public interface UserLocationDataRepository extends ReactiveCrudRepository<UserLocationDataEntity, Long> {
 
-    @Query("SELECT user_entity_id, country, city, street, home_number, created_at, updated_at FROM user_location_data WHERE user_entity_id = :userEntityId")
+    @Query("SELECT user_entity_id, country, city, street, home_number, latitude, longitude, geocode_status, geocoded_at, created_at, updated_at FROM user_location_data WHERE user_entity_id = :userEntityId")
     Mono<UserLocationDataEntity> findByUserEntityId(Long userEntityId);
 
     @Query("DELETE FROM user_location_data WHERE user_entity_id = :userEntityId")

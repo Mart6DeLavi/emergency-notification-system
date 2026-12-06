@@ -3,6 +3,8 @@ package com.sensa.notificationservice.service;
 import com.sensa.notificationservice.client.TemplateServiceClient;
 import com.sensa.notificationservice.client.UserDataServiceClient;
 import com.sensa.notificationservice.config.RabbitMQConfig;
+import com.sensa.notificationservice.dto.BroadcastRequest;
+import com.sensa.notificationservice.dto.BroadcastResponse;
 import com.sensa.notificationservice.dto.NotificationRequest;
 import com.sensa.notificationservice.dto.NotificationResponse;
 import com.sensa.notificationservice.dto.kafka.EmergencyConfirmedEvent;
@@ -161,6 +163,29 @@ class NotificationServiceTest {
 
         assertThrows(NotificationNotFoundException.class,
                 () -> notificationService.deleteNotification("99", userId));
+    }
+
+    @Test
+    void broadcast_PassesRadiusToRecipientLookup() {
+        BroadcastRequest request = BroadcastRequest.builder()
+                .title("Flood alert")
+                .message("Evacuate")
+                .alertType("FLOOD")
+                .city("Warsaw")
+                .street("Main St")
+                .radiusKm(3.5)
+                .build();
+
+        when(emailTemplateRenderer.render(anyString(), anyString(), anyString(), any(), any(), any()))
+                .thenReturn("<html>Email</html>");
+        when(userDataServiceClient.getRecipientsByLocation("Warsaw", "Main St", 3.5))
+                .thenReturn(List.of());
+
+        BroadcastResponse response = notificationService.broadcast(request, userId, true, "radius-test");
+
+        assertNotNull(response);
+        verify(userDataServiceClient).getRecipientsByLocation("Warsaw", "Main St", 3.5);
+        verify(userDataServiceClient, never()).getRecipientsByLocation(anyString(), anyString());
     }
 
     @Test

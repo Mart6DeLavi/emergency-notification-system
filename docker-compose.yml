@@ -18,7 +18,7 @@ services:
   # Infrastructure
   # ---------------------------------------------------------------------------
   postgres:
-    image: postgres:15.2
+    image: postgis/postgis:15-3.3
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USERNAME:-postgres}

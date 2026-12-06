@@ -1,7 +1,6 @@
 package com.sensa.usermanagementservice.service;
 
 import com.sensa.usermanagementservice.data.entity.UserEntity;
-import com.sensa.usermanagementservice.data.entity.UserLocationDataEntity;
 import com.sensa.usermanagementservice.data.entity.UserMainDataEntity;
 import com.sensa.usermanagementservice.data.entity.UserNotificationsSettingsEntity;
 import com.sensa.usermanagementservice.data.repository.UserEntityRepository;
@@ -24,6 +23,7 @@ import reactor.core.publisher.Mono;
 import io.r2dbc.spi.Row;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.UUID;
 
 @Slf4j
@@ -37,6 +37,7 @@ public class UserService {
     private final UserNotificationSettingsRepository userNotificationSettingsRepository;
     private final UserMapper userMapper;
     private final DatabaseClient databaseClient;
+    private final GeocodingService geocodingService;
 
     public Mono<Void> createFromKafkaEvent(UserCreateEvent event) {
         log.info("Creating user from Kafka event: userId={}", event.userId());
@@ -56,7 +57,15 @@ public class UserService {
                         insertMainData(id, event, now),
                         insertLocation(id, event, now),
                         insertNotificationSettings(id, now)
-                ))
+                ).doOnSuccess(v -> {
+                    // Fire-and-forget: geocoding must never delay or fail user creation.
+                    Mono.defer(() -> geocodingService.geocodeAfterRegistration(
+                                    id, event.country(), event.city(), event.street(), event.homeNumber()))
+                            .subscribe(
+                                    ignored -> { },
+                                    error -> log.warn("Geocoding after registration failed: userId={}",
+                                            event.userId(), error));
+                }))
                 .doOnSuccess(v -> log.info("User created successfully: userId={}", event.userId()))
                 .doOnError(e -> log.error("Failed to create user: userId={}", event.userId(), e))
                 .then();
@@ -80,8 +89,8 @@ public class UserService {
     private Mono<Void> insertLocation(Long id, UserCreateEvent event, LocalDateTime now) {
         return databaseClient.sql("""
                         INSERT INTO user_location_data
-                            (user_entity_id, country, city, street, home_number, created_at, updated_at)
-                        VALUES (:id, :country, :city, :street, :homeNumber, :now, :now)
+                            (user_entity_id, country, city, street, home_number, geocode_status, created_at, updated_at)
+                        VALUES (:id, :country, :city, :street, :homeNumber, 'PENDING', :now, :now)
                         """)
                 .bind("id", id)
                 .bind("country", event.country())
@@ -145,16 +154,35 @@ public class UserService {
                 });
     }
 
-    private Mono<UserLocationDataEntity> updateLocation(Long userEntityId, UserUpdateRequest request) {
+    private Mono<Void> updateLocation(Long userEntityId, UserUpdateRequest request) {
         return userLocationDataRepository.findByUserEntityId(userEntityId)
                 .flatMap(existing -> {
+                    boolean addressChanged =
+                            isChanged(existing.getCountry(), request.country())
+                                    || isChanged(existing.getCity(), request.city())
+                                    || isChanged(existing.getStreet(), request.street())
+                                    || isChanged(existing.getHomeNumber(), request.homeNumber());
                     if (request.country() != null) existing.setCountry(request.country());
                     if (request.city() != null) existing.setCity(request.city());
                     if (request.street() != null) existing.setStreet(request.street());
                     if (request.homeNumber() != null) existing.setHomeNumber(request.homeNumber());
                     existing.setUpdatedAt(LocalDateTime.now());
-                    return userLocationDataRepository.save(existing);
-                });
+                    return userLocationDataRepository.save(existing)
+                            .flatMap(saved -> addressChanged
+                                    ? geocodingService.resetLocation(saved.getUserEntityId())
+                                            .then(geocodingService.geocodeAfterRegistration(
+                                                    saved.getUserEntityId(),
+                                                    saved.getCountry(),
+                                                    saved.getCity(),
+                                                    saved.getStreet(),
+                                                    saved.getHomeNumber()))
+                                    : Mono.<Void>empty());
+                })
+                .then();
+    }
+
+    private boolean isChanged(String current, String requested) {
+        return requested != null && !Objects.equals(current, requested);
     }
 
     private Mono<UserNotificationsSettingsEntity> updateNotificationSettings(Long userEntityId, UserUpdateRequest request) {
@@ -207,9 +235,70 @@ public class UserService {
         return spec.map((row, metadata) -> mapRecipient(row)).all();
     }
 
+    public Mono<Integer> backfillGeocoding(boolean retryFailed) {
+        log.info("Starting geocoding backfill: retryFailed={}", retryFailed);
+        return geocodingService.backfillMissingLocations(retryFailed);
+    }
+
     public Flux<UserLocationResponse> findAllRecipients() {
         log.info("Fetching all notification recipients");
         return databaseClient.sql(RECIPIENT_SELECT)
+                .map((row, metadata) -> mapRecipient(row))
+                .all();
+    }
+
+    /**
+     * Radius-based targeting. Uses the supplied coordinates directly when
+     * present; otherwise geocodes the city/street centre and falls back to the
+     * exact city+street lookup when geocoding is unavailable.
+     */
+    public Flux<UserLocationResponse> findUsersNearby(Double latitude,
+                                                      Double longitude,
+                                                      double radiusKm,
+                                                      String city,
+                                                      String street,
+                                                      String country) {
+        if (latitude != null && longitude != null) {
+            log.info("Fetching users within radius: lat={}, lon={}, radiusKm={}",
+                    latitude, longitude, radiusKm);
+            return findUsersWithinRadius(latitude, longitude, radiusKm);
+        }
+
+        if (city == null || city.isBlank()) {
+            log.info("Nearby lookup skipped: no coordinates and no city supplied");
+            return Flux.empty();
+        }
+
+        log.info("Fetching users near city={}, street={}, radiusKm={}", city, street, radiusKm);
+        return geocodingService.geocodeCenter(country, city, street, null)
+                .onErrorResume(error -> {
+                    log.warn("Centre geocoding failed for city={}, street={}: {}",
+                            city, street, error.toString());
+                    return Mono.empty();
+                })
+                .map(center -> findUsersWithinRadius(center.latitude(), center.longitude(), radiusKm))
+                .switchIfEmpty(Mono.fromSupplier(() -> {
+                    log.info("Falling back to exact city/street lookup: city={}, street={}", city, street);
+                    return findUsersByLocation(city, street);
+                }))
+                .flatMapMany(flux -> flux);
+    }
+
+    private Flux<UserLocationResponse> findUsersWithinRadius(double latitude, double longitude, double radiusKm) {
+        double radiusMeters = Math.max(0.0, radiusKm) * 1000.0;
+        String sql = RECIPIENT_SELECT
+                + " JOIN user_location_data l ON l.user_entity_id = u.id"
+                + " WHERE l.location IS NOT NULL"
+                + " AND ST_DWithin("
+                + "     l.location,"
+                + "     ST_SetSRID(ST_MakePoint(CAST(:longitude AS double precision),"
+                + "                              CAST(:latitude AS double precision)), 4326)::geography,"
+                + "     CAST(:radiusMeters AS double precision))";
+
+        return databaseClient.sql(sql)
+                .bind("latitude", latitude)
+                .bind("longitude", longitude)
+                .bind("radiusMeters", radiusMeters)
                 .map((row, metadata) -> mapRecipient(row))
                 .all();
     }
