@@ -1,131 +1,144 @@
-# 🚨 Emergency Notification System
+# SENSA — Emergency Notification System
 
-> A flexible and scalable emergency alerting system designed to deliver critical notifications to recipients via Telegram. The system supports bulk import of recipients, predefined templates, and real-time message delivery.
+SENSA is an emergency-reporting and geotargeted alerting platform. Citizens report incidents with photos/videos and a location; rescue operators verify the report in a web panel; confirmed events are broadcast to users in the affected area through in-app, email, SMS and push channels.
 
-## 📌 Overview
+## Documentation
 
-The Emergency Notification System is built to help organizations, institutions, or communities quickly notify people during emergencies such as natural disasters, system outages, or public safety threats. The system is currently focused on delivering alerts via **Telegram**, with plans to expand support to other communication channels like Email, SMS, and Push Notifications.
+The full project documentation is in [`docs/`](docs/README.md):
 
-It features an admin-friendly interface for managing recipients, importing large datasets, and creating reusable templates to streamline the notification process.
+| Document | Contents |
+|---|---|
+| [Project idea and goal](docs/01-project-idea.md) | Problem, scope and goals |
+| [Architecture](docs/02-architecture.md) | Services, diagrams and communication flows |
+| [Service documents](docs/services/README.md) | One document per microservice |
+| [Server and tests](docs/04-server-and-tests.md) | Server specs, load tests and measurements |
+| [Admin frontend](docs/05-admin-frontend.md) | Nuxt/Vue operator panel |
+| [Mobile](docs/06-mobile.md) | iOS and Android clients |
+| [CI/CD](docs/07-cicd.md) | Jenkins, Docker and GitHub integration |
+| [Radius targeting](docs/radius/README.md) | PostGIS/Nominatim algorithm and accuracy tests |
 
----
+## Architecture at a glance
 
-## 📱 Mobile (iOS)
+```text
+Mobile apps / rescue panel
+           │
+           ▼
+      Caddy (TLS)
+           │
+           ▼
+     api-gateway (Rust)
+       │           │
+       ▼           ▼
+ rate-limiter   load-balancer
+ (Redis)         (static registry)
+                   │
+   ┌───────────────┼───────────────────────────────┐
+   ▼               ▼               ▼               ▼
+authentication  user-data       template        notification
+   │           (PostGIS)       (MongoDB)       (MongoDB)
+   │               ▲               ▲               │
+   └── Kafka ──────┘               └───────────────┘
+       user.registered             emergency.confirmed
+                                           │
+                                           ▼
+                                    RabbitMQ delivery
+                                           │
+                                           ▼
+                                  message-delivery (Rust)
+                                  email / push / SMS
+```
 
-Native SwiftUI client scaffold (smoke-test stage) lives in [`mobile/ios`](mobile/ios). It targets iOS 17 and is built in the cloud with Codemagic using [`codemagic.yaml`](codemagic.yaml) — no local Xcode installation is required. Build and Appetize instructions: [`mobile/ios/README.md`](mobile/ios/README.md).
+Other components:
 
----
+- `filesystem-service` — S3 uploads, NSFW moderation, presigned URLs;
+- `emergency-situation-request-service` — incident reports and status workflow;
+- `test-lab-service` — k6 load tests and runtime test mode;
+- `discovery-server` — Eureka for the Spring services;
+- `rescue-panel` — Nuxt 4 operator interface;
+- `mobile/ios`, `mobile/android` — native clients.
 
-## ✅ Functional Requirements
+## Technology stack
 
-### 🔔 Notification Sending
+- **Backend:** Java 21 / Spring Boot, Kotlin / Spring Boot, Rust / Axum, PostgreSQL + PostGIS, MongoDB, Redis, Kafka, RabbitMQ, Amazon S3.
+- **Frontend:** Nuxt 4, Vue 3, TypeScript, Pinia, PrimeVue, Leaflet.
+- **Mobile:** SwiftUI (iOS 17) and Kotlin/Jetpack Compose (Android).
+- **Infrastructure:** Docker Compose, Caddy, Jenkins, Prometheus, Grafana, Loki, optional k3s/Helm.
+- **Moderation:** DJL + ONNX NSFW model.
+- **Geocoding:** Nominatim with cached results.
 
-The system allows authorized users to send emergency alerts to all or specific registered recipients. These messages are currently delivered through:
-- ⬜ **Email** — Planned for future releases.
-- ⬜ **SMS** — To be integrated with external SMS gateways.
+## Quick start
 
----
+```bash
+cp .env.example .env
+# fill POSTGRES_PASSWORD, JWT_USER_SECRET, RABBITMQ_PASSWORD,
+# AWS_*, S3_BUCKET and, optionally, SMTP_*/FCM_*
+docker network create sensa-proxy
+docker compose up -d --build
+```
 
-### 🧾 Notification Templates
+Public endpoints:
 
-Users can create and manage templates for messages they need to send repeatedly. This greatly speeds up the process during urgent situations by avoiding the need to type out the same content multiple times.
+- panel: `https://panel.sensanotify.com`
+- API: `https://panel.sensanotify.com/api/*`
+- Jenkins: `https://jenkins.sensanotify.com`
+- Grafana: `https://grafana.sensanotify.com`
 
-Each template includes:
-- A title (label for identification)
-- Message body (can include variables in future versions)
-- Creation/modification timestamps
+Local development:
 
----
+```bash
+cd rescue-panel
+npm install
+npm run dev          # http://localhost:3000
+```
 
-### 📨 Recipient Response Capability
+## Tests
 
-⬜ **Planned feature.**  
-Recipients will eventually be able to respond to messages — for example, confirming they are safe or requesting help. These responses can then be monitored in a dashboard.
+Functional checks and k6 load tests are run from the panel **Test Lab**. The recorded peak result on the 8-vCPU server was:
 
----
+```text
+150 VU · 230,631 requests · 383.8 RPS · 100% success · p95 833.4 ms
+```
 
-## ⚙️ Non-Functional Requirements
+See [server and tests](docs/04-server-and-tests.md) for the full table and methodology.
 
-### 🟢 High Availability
-⬜ Not yet achieved, but planned through containerization and load-balancing in future releases.
+## CI/CD
 
-### 🟢 Reliability
-✅ Telegram delivery is stable and reliable. The system retries failed deliveries and provides logs for traceability.
+Push to `master` → GitHub webhook → Jenkins `sensa` pipeline:
 
-### 🟢 Low Latency
-✅ Notifications are delivered almost instantly thanks to asynchronous processing and lightweight architecture.
+1. Quality (tests);
+2. Build (artifact + Docker image);
+3. Security (Trivy OS gate, application report);
+4. Deploy (optional registry push);
 
-### 🟢 Scalability
-✅ Built with Spring Boot and PostgreSQL, the system supports horizontal scaling and efficient database operations for large datasets.
+then one **Rollout** stage performs an SSH `git reset --hard origin/master` and `docker compose up -d` on the deployment host. See [CI/CD](docs/07-cicd.md).
 
-### 🟢 Security
-✅ Sensitive operations are protected via authorization keys. Incoming imports and user data are validated and sanitized to prevent unauthorized access or data corruption.
+## Repository layout
 
----
+```text
+api-gateway/                  Rust API gateway
+load-balancer-service/         Rust static load balancer
+rate-limiter-service/          Rust Redis rate limiter
+authentication-service/        Java authentication/JWT
+user-management-service/       Java WebFlux user data (runtime name user-data-management-service)
+template-service/              Kotlin template service
+notification-service/          Java notification orchestrator
+message-delivery-service/      Rust delivery worker
+filesystem-service/            Kotlin S3 + moderation
+emergency-situation-request-service/  Rust emergency service
+test-lab-service/              Rust k6/test-mode service
+discovery-server/              Eureka
+rescue-panel/                  Nuxt operator panel
+mobile/ios/                    SwiftUI app
+mobile/android/                Kotlin/Compose app
+docker/                        Caddy/Prometheus/Loki/Grafana config
+jenkins/                       Jenkins agents and shared pipeline
+k8s/                           Optional k3s/Helm slice
+```
 
-## ✨ Additional Features
+## Status and limitations
 
-- **Email Update Guarantee**  
-  When importing recipients, if an email already exists in the database, the corresponding record will be updated with the latest data from the import file. This ensures data consistency and avoids duplication.
-
----
-
-## 🧰 Tech Stack
-
-- **Java 21** — Modern language features for clean and safe code.
-- **Spring Boot** — Rapid application development and robust dependency injection.
-- **Spring Data JPA** — For seamless ORM and database interaction.
-- **PostgreSQL** — Powerful, open-source relational database.
-- **REST API** — For external integrations and client interaction.
-- **Redis** - For fast access to authorized user token
-- **Kafka** - Communication between mic
-
----
-
-## 📈 Roadmap
-
-- [ ] Add support for Email and SMS channels
-- [ ] Recipient feedback and status dashboard
-- [ ] Geolocation filtering
-- [ ] Admin panel or frontend UI
-- [ ] Roles
-
----
-
-## Architecture Diagram
-
-![architecture schema](https://github.com/user-attachments/assets/4c39f69e-e038-4302-821a-afca3bd11b17)
-
-### ⚡ Scalability / Low Latency
-
-The Emergency Notification System is designed with scalability and low-latency delivery in mind, ensuring it performs efficiently even as the number of recipients or message volume increases.
-
-- **Asynchronous Processing**:  
-  Notification sending is handled asynchronously, allowing the system to quickly enqueue and dispatch messages without blocking the main thread. This ensures that even bulk messages are processed with minimal delay.
-
-- **Optimized Bulk Operations**:  
-  When importing recipients from Excel files, the system performs batch operations with optimized entity management using JPA. This minimizes database overhead and allows thousands of records to be inserted or updated efficiently.
-
-- **Separation of Concerns**:  
-  Each core operation (e.g., import, template management, message dispatch) is logically separated, making the system easier to scale horizontally by deploying components independently if needed in the future.
-
-- **Database Indexing and Efficient Queries**:  
-  Recipient records and message logs are accessed using indexed fields (e.g., email), which improves query performance during large-scale operations.
-
-Together, these design choices ensure that the system remains responsive and scalable, capable of supporting growing usage during critical emergencies.
-
-
-### Endpoints documentation
-
-> Access all API documentation in one place using Ape-Gateway's centralized approach.
-> Explore endpoints and their functionalities conveniently through
-> this [link](http://localhost:8007/webjars/swagger-ui/index.html).
->
-> ![authentication-service](https://github.com/user-attachments/assets/4bd7e029-d23c-46f8-93ab-ad6eb337cd3b)
-> ![notificaiton-service](https://github.com/user-attachments/assets/80147790-eea5-45b1-aeea-76d4b14a7c41)
-> ![template-service](https://github.com/user-attachments/assets/81c67d9f-8e10-4e35-8b2b-1c186865e74e)
-> ![user-management-service](https://github.com/user-attachments/assets/4dd1073c-7b5a-4489-81d4-cb99a56bc454)
-
-## 💬 Feedback & Contributions
-
-Contributions are welcome! If you’d like to suggest a feature, report a bug, or help with development, feel free to open an issue or submit a pull request.
+- PostGIS radius targeting is implemented and deployed; the feature branch is not merged into `master`.
+- Email delivery uses Brevo SMTP; push and SMS are integration points, not fully configured production channels.
+- iOS is tested via a Codemagic simulator build; Android via a debug APK/emulator. There is no TestFlight or Play Store release.
+- The panel still uses a mix of custom CSS and Tailwind; a full Tailwind migration is pending.
+- Jenkins builds and deploys `master`; manual deployment is used for branches that are not merged.
