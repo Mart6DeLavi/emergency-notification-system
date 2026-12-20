@@ -1,0 +1,208 @@
+\chapter{Architektura systemu}
+
+\section{Widok ogólny}
+
+Architektura systemu została podzielona na pięć warstw. Warstwa klientów obejmuje panel WWW oraz aplikacje mobilne. Warstwa wejściowa odpowiada za terminację TLS, routing, ograniczanie liczby żądań i wybór instancji usługi. Warstwa mikroserwisów zawiera logikę biznesową. Warstwa komunikacji asynchronicznej przenosi zdarzenia i zadania wysyłki. Warstwa danych przechowuje informacje trwałe oraz pliki.
+
+Podział ten pozwala zmieniać poszczególne elementy bez przebudowy całego systemu. Panel nie musi znać wewnętrznej struktury usług, ponieważ korzysta wyłącznie z API gatewaya. Usługa powiadomień nie musi wiedzieć, w jakim języku napisano moduł dostarczania. Wysyła komunikat do kolejki, a szczegóły transportu pozostają po stronie workera. Podobnie usługa zgłoszeń nie musi znać szczegółów przechowywania plików; otrzymuje identyfikatory i adresy zaakceptowanych załączników. Rysunek~\ref{fig:architektura-warstwy} przedstawia uproszczony widok warstwowy.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw, rounded corners, fill=white, minimum height=0.72cm,
+    text width=2.9cm, align=center, inner sep=4pt},
+  wide/.style={draw, rounded corners, fill=white, minimum height=0.9cm,
+    text width=14.2cm, align=center, inner sep=4pt},
+  arrow/.style={-{Stealth[length=2mm]}, thick}]
+
+% Light background bands for the main layers.
+\fill[blue!4, rounded corners=3pt] (-7.5,5.95) rectangle (7.5,7.05);
+\fill[blue!4, rounded corners=3pt] (-7.5,3.55) rectangle (7.5,5.75);
+\fill[blue!4, rounded corners=3pt] (-7.5,1.55) rectangle (7.5,3.35);
+\fill[blue!4, rounded corners=3pt] (-7.5,-0.45) rectangle (7.5,1.25);
+
+\node[box] (panel) at (-4.6,6.5) {Panel WWW};
+\node[box] (android) at (0,6.5) {Android};
+\node[box] (ios) at (4.6,6.5) {iOS};
+
+\node[box, text width=4.9cm] (edge) at (0,4.9)
+  {Caddy (TLS) $\rightarrow$ API Gateway (Rust)};
+\node[box] (rl) at (-4.9,4.9) {Rate limiter\\Redis};
+\node[box] (lb) at (4.9,4.9) {Load balancer\\YAML};
+
+\node[wide] (services) at (0,2.45)
+  {\textbf{Mikroserwisy:} authentication-service $\cdot$ user-data-management-service
+   $\cdot$ template-service $\cdot$ notification-service $\cdot$
+   emergency-situation-request-service $\cdot$ filesystem-service $\cdot$
+   test-lab-service $\cdot$ message-delivery-service};
+
+\node[box, text width=4.2cm] (kafka) at (-4.8,0.55) {Kafka\\zdarzenia biznesowe};
+\node[box, text width=4.2cm] (rabbit) at (0,0.55) {RabbitMQ\\kolejka dostarczania};
+\node[box, text width=4.2cm] (data) at (4.8,0.55)
+  {PostgreSQL/PostGIS\\MongoDB $\cdot$ Redis\\Amazon S3};
+
+\draw[arrow] (panel.south) -- ++(0,-0.25) -| (edge.north);
+\draw[arrow] (android.south) -- (edge.north);
+\draw[arrow] (ios.south) -- ++(0,-0.25) -| (edge.north);
+\draw[arrow] (edge.west) -- (rl.east);
+\draw[arrow] (edge.east) -- (lb.west);
+\draw[arrow] (edge.south) -- (services.north);
+\draw[arrow] (services.south) -- (kafka.north);
+\draw[arrow] (services.south) -- (rabbit.north);
+\draw[arrow] (services.south) -- (data.north);
+\end{tikzpicture}%
+\caption{Uproszczony widok warstwowy architektury systemu}
+\label{fig:architektura-warstwy}
+\end{figure}
+
+\section{Podział na mikroserwisy}
+
+System składa się z trzynastu usług, które można podzielić na trzy grupy: usługi biznesowe, usługi infrastrukturalne oraz usługi pomocnicze. Podział nie wynika wyłącznie z języka programowania. Każda usługa ma własny zakres odpowiedzialności i może być rozwijana niezależnie, o ile zachowany zostanie kontrakt API lub format zdarzenia.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.0}
+\caption{Katalog mikroserwisów}
+\label{tab:serwisy}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{2.7cm}cX@{}}
+\toprule
+Usługa & Technologia & Port & Odpowiedzialność \\
+\midrule
+authentication-service & Java, Spring Boot & 8001 & Rejestracja, logowanie, JWT, publikacja \texttt{user.registered}. \\
+user-data-management-service & Java, WebFlux, R2DBC & 8000 & Profile, adresy, ustawienia kanałów, geokodowanie, wyszukiwanie odbiorców. \\
+template-service & Kotlin, Spring Boot & 8003 & Przechowywanie i udostępnianie szablonów powiadomień. \\
+notification-service & Java, Spring Boot & 8004 & Renderowanie szablonów, wybór odbiorców, zapis powiadomień, publikacja do RabbitMQ. \\
+message-delivery-service & Rust, Tokio & 8005 & Konsumpcja kolejki i wysyłka e-mail, push lub SMS. \\
+filesystem-service & Kotlin, Spring Boot & 8002 & Upload plików, moderacja NSFW, metadane, presigned URL, linkowanie. \\
+emergency-situation-request-service & Rust, Axum, SQLx & 8006 & Zgłoszenia, statusy, publikacja \texttt{emergency.confirmed}. \\
+api-gateway & Rust, Axum & 8007 & Routing, rate limiting, wybór instancji, przekazywanie nagłówków. \\
+load-balancer-service & Rust, Axum & 8008 & Statyczny rejestr usług i round-robin. \\
+rate-limiter-service & Rust, Axum, Redis & 8009 & Token bucket dla par klient-usługa. \\
+test-lab-service & Rust, Axum, MongoDB & 8010 & Uruchamianie k6, zapis wyników, sterowanie trybem testowym. \\
+discovery-server & Java, Eureka & 8761 & Rejestracja usług Springowych. \\
+rescue-panel & Nuxt 4, Vue 3, TypeScript & 3000 & Panel operatora i administratora. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Podział na wiele usług daje separację odpowiedzialności: zmiana szablonu nie wymaga modyfikacji usługi zgłoszeń, a zmiana sposobu dostarczania nie wpływa na panel. Zwiększa jednak liczbę kontenerów, konfiguracji i punktów monitorowania. W prototypie przyjęto, że ta złożoność jest akceptowalna, ponieważ celem pracy jest pokazanie architektury mikroserwisowej, a nie zbudowanie jak najmniejszego monolitu.
+
+\section{Komunikacja synchroniczna}
+
+Żądania użytkowników i panelu przechodzą przez Caddy, a następnie przez API gateway. Caddy odpowiada za TLS i przekierowanie ruchu, natomiast gateway realizuje routing na podstawie długości prefiksu ścieżki. Dla każdego żądania gateway sprawdza limit w usłudze rate limitera, pobiera instancję z load balancera i przekazuje żądanie do wybranej usługi.
+
+Rate limiter działa w modelu token bucket. Dla pary klient-usługa utrzymywany jest licznik dostępnych tokenów, który jest uzupełniany w czasie. Jeżeli liczba tokenów spadnie do zera, żądanie otrzymuje odpowiedź 429. Stan jest przechowywany w Redisie, ale usługa ma również fallback pamięciowy, dzięki czemu awaria Redisa nie zatrzymuje całego ruchu. W trybie testowym gateway pomija limit, aby testy obciążeniowe nie były sztucznie ograniczane przez mechanizm ochronny.
+
+Load balancer nie korzysta z Eureki. Usługi napisane w Rust nie rejestrują się w tym systemie, więc przyjęto statyczny rejestr w pliku YAML. Rejestr mapuje nazwę usługi na listę instancji, a algorytm round-robin wybiera kolejny adres. Rozwiązanie jest proste i wystarczające dla jednego hosta, ale nie obsługuje automatycznego wykrywania nowych instancji. W produkcji trzeba by je zastąpić dynamicznym rejestrem albo mechanizmem service mesh.
+
+API gateway nie waliduje tokenów JWT. Przekazuje nagłówek `Authorization` do docelowej usługi, a każda usługa biznesowa sama weryfikuje podpis i termin ważności tokenu \cite{rfc7519}. Model ten upraszcza gateway i pozwala usługom niezależnie decydować o zasadach dostępu. Ma jednak wadę: błędny token jest odrzucany dopiero po przejściu przez gateway, więc niepotrzebnie obciąża kolejne warstwy.
+
+\section{Komunikacja asynchroniczna}
+
+Kafka jest używana do zdarzeń biznesowych. Zdarzenie jest zapisywane w temacie, a konsumenci odczytują je niezależnie od siebie. Rejestracja użytkownika nie musi czekać na utworzenie profilu, a potwierdzenie zdarzenia nie musi czekać na wysłanie powiadomień. Tabela~\ref{tab:kafka} zawiera tematy wykorzystywane w prototypie.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.12}
+\caption{Tematy Kafki i ich rola}
+\label{tab:kafka}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}>{\raggedright\arraybackslash}p{4.6cm}X@{}}
+\toprule
+Temat & Producent & Konsument i cel \\
+\midrule
+user.registered & authentication-service & user-data-management-service; utworzenie profilu po rejestracji. \\
+user.updated & user-data-management-service & Zdarzenie informacyjne o zmianie profilu. \\
+user.deleted & user-data-management-service & Zdarzenie informacyjne o usunięciu profilu. \\
+emergency.confirmed & emergency-service & notification-service; uruchomienie alertu po potwierdzeniu. \\
+file.moderated & filesystem-service & Zdarzenie audytowe z wynikiem moderacji. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+RabbitMQ obsługuje kolejkę `notification.delivery`. Usługa powiadomień tworzy osobny komunikat dla każdego odbiorcy i kanału, a worker dostarczania pobiera komunikat, wysyła go i potwierdza przetworzenie. Kolejka pasuje do zadań operacyjnych lepiej niż log zdarzeń, ponieważ pozwala kontrolować obciążenie i ponawiać nieudane wysyłki \cite{rabbitmq}. W prototypie nie zaimplementowano pełnego mechanizmu retry i DLQ, ale sama kolejka jest przygotowana do takiego rozszerzenia.
+
+Rozdzielenie Kafki i RabbitMQ miało również wymiar praktyczny. Kafka jest używana tam, gdzie ważna jest trwałość i możliwość odczytu zdarzenia przez wiele usług. RabbitMQ jest używany tam, gdzie ważne jest szybkie opróżnianie kolejki zadań i niezależne skalowanie workerów. Połączenie obu mechanizmów zwiększa liczbę elementów infrastruktury, ale pozwala dobrać narzędzie do charakteru komunikatu.
+
+\section{Warstwa danych}
+
+Dane zostały rozdzielone według wymagań dotyczących spójności, kształtu i czasu życia. PostgreSQL jest główną bazą relacyjną. Przechowuje konta, profile, adresy, zgłoszenia i metadane plików. PostGIS dodaje typ `GEOGRAPHY(Point,4326)` oraz indeks przestrzenny, więc zapytanie o odległość wykonuje baza, a nie aplikacja \cite{postgres,postgis}.
+
+MongoDB przechowuje dokumenty, których schemat może się zmieniać: szablony, powiadomienia, historię broadcastów i wyniki testów. Elastyczność dokumentowa jest tu przydatna, ponieważ szablon może mieć inne pola niż powiadomienie, a wynik testu zawiera zagnieżdżoną listę punktów pomiarowych. Redis przechowuje dane tymczasowe: liczniki rate limitera i cache szablonów. Amazon S3 przechowuje pliki binarne. Tabela~\ref{tab:dane} podsumowuje przypisanie danych do magazynów.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Magazyny danych i ich zastosowanie}
+\label{tab:dane}
+\begin{tabularx}{\textwidth}{@{}p{3.0cm}X@{}}
+\toprule
+Magazyn & Przechowywane dane \\
+\midrule
+PostgreSQL & Konta, profile, adresy, zgłoszenia, metadane plików. \\
+PostGIS & Współrzędne geograficzne, typ \texttt{GEOGRAPHY}, indeks GIST, zapytania o odległość. \\
+MongoDB & Szablony, powiadomienia, historia broadcastów, wyniki testów. \\
+Redis & Tokeny rate limitera, cache szablonów i powiadomień. \\
+Amazon S3 & Zdjęcia i nagrania użytkowników, prywatne obiekty, dostęp przez presigned URL. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Rozdzielenie danych nie oznacza, że system jest w pełni rozproszony pod względem transakcji. Rejestracja użytkownika jest procesem dwuetapowym: konto powstaje w bazie autoryzacji, a profil w bazie użytkownika. Spójność jest osiągana przez zdarzenie Kafki, a nie przez transakcję rozproszoną. Jeżeli utworzenie profilu się nie powiedzie, konto pozostaje w systemie, ale użytkownik nie ma pełnego profilu. W prototypie taki przypadek jest obsługiwany przez ponowne przetworzenie zdarzenia lub ręczną korektę. Jest to typowy kompromis architektury opartej na zdarzeniach \cite{kleppmann2017}.
+
+\section{Bezpieczeństwo}
+
+Bezpieczeństwo opiera się na kilku warstwach. Hasła są przechowywane w postaci hashy BCrypt. Po logowaniu usługa autoryzacji wydaje token JWT podpisany algorytmem HMAC. Token zawiera identyfikator użytkownika i adres e-mail, a jego ważność jest ograniczona czasowo \cite{rfc7519}. Usługi biznesowe weryfikują podpis tym samym sekretem, który jest przekazywany przez zmienną środowiskową. Sekret nie jest zapisany w repozytorium.
+
+Pliki są przechowywane w prywatnym zasobniku S3. Klient nie otrzymuje stałego adresu obiektu. Zamiast tego wywołuje endpoint `GET /api/v1/files/{id}/url`, który zwraca presigned URL ważny przez 15 minut \cite{s3}. Adres pozwala wyświetlić zdjęcie w aplikacji, ale po jego wygaśnięciu nie można go już udostępnić osobie trzeciej. Panel i aplikacje mobilne korzystają z tego mechanizmu zarówno dla obrazów, jak i dla odtwarzania nagrań.
+
+Tylko Caddy przyjmuje ruch z internetu, na portach 80 i 443. Pozostałe porty są związane z lokalnym interfejsem hosta. Baza danych, Redis, Kafka i RabbitMQ nie są więc bezpośrednio dostępne z zewnątrz. W prototypie nie wdrożono jednak pełnego modelu ról dla wielu służb. Panel rozróżnia użytkownika zalogowanego od niezalogowanego, ale nie ma osobnych uprawnień dla operatora, administratora i audytora. Jest to jedno z ograniczeń opisanych w rozdziale siódmym.
+
+\section{Wdrożenie i utrzymanie}
+
+System jest uruchamiany na pojedynczym serwerze z Docker Compose. Caddy pełni rolę reverse proxy i terminuje TLS. Aplikacje i bazy danych działają w sieci wewnętrznej, a Jenkins jest osobnym projektem Compose, który łączy się z hostem przez SSH i uruchamia aktualizację stosu. Wdrożenie nie zapewnia wysokiej dostępności, ale jest wystarczające dla prototypu i pozwala odtworzyć środowisko na innym serwerze.
+
+Proces CI/CD został oparty na Jenkinsie \cite{jenkins}. Pipeline uruchamia dla każdego serwisu cztery etapy: Quality, Build, Security i Deploy. Etap Quality wykonuje testy jednostkowe, Build buduje artefakt i obraz Dockera, Security skanuje obraz narzędziem Trivy, a Deploy publikuje obraz. Po zakończeniu wszystkich usług uruchamiany jest pojedynczy etap Rollout, który aktualizuje stos na serwerze. Zmiany są więc powtarzalne, a historia buildów pozostaje dostępna w Jenkinsie.
+
+Monitoring opiera się na Prometheusie, Grafanie i Lokim \cite{prometheus,grafana}. Prometheus zbiera metryki z usług Springowych przez `/actuator/prometheus` oraz z usług Rust przez `/metrics`. Grafana udostępnia dashboardy serwera, przegląd usług i osobne widoki dla każdego mikroserwisu. Loki zbiera logi kontenerów, a Alloy odpowiada za ich wysyłanie. Zestaw pozwala zauważyć restart usługi, wzrost opóźnień albo zapełnianie kolejki.
+
+Opcjonalnie przygotowano również zestaw manifestów dla k3s i Helm \cite{kubernetes}. W tej konfiguracji część bezstanowa, czyli panel, gateway, load balancer, rate limiter, autoryzacja, zgłoszenia i szablony, może działać w klastrze, podczas gdy bazy danych i kolejki pozostają w Compose. Rozwiązanie nie jest głównym sposobem wdrożenia, ale pokazuje, że architektura nie jest ściśle związana z jednym środowiskiem uruchomieniowym. Rysunek~\ref{fig:wdrozenie} przedstawia uproszczony schemat wdrożenia.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  box/.style={draw, rounded corners, fill=white, minimum width=3.7cm,
+    minimum height=0.85cm, align=center, inner sep=4pt},
+  wide/.style={draw, rounded corners, fill=white, text width=10.5cm,
+    minimum height=0.9cm, align=center, inner sep=4pt},
+  arrow/.style={-{Stealth[length=2mm]}, thick}]
+\node[box] (internet) at (0,5.9) {Internet};
+\node[box] (caddy) at (0,4.7) {Caddy\\TLS i reverse proxy};
+\node[box] (panel) at (-4.3,3.3) {Panel WWW};
+\node[box] (gateway) at (0,3.3) {API Gateway};
+\node[box] (jenkins) at (4.3,3.3) {Jenkins\\CI/CD};
+\node[wide] (services) at (0,1.6)
+  {Docker Compose: mikroserwisy, \mbox{PostgreSQL} i PostGIS,\\MongoDB, Redis, Kafka i RabbitMQ};
+\node[wide] (monitoring) at (0,0.1)
+  {Prometheus, Grafana i Loki: monitoring oraz logi};
+\draw[arrow] (internet) -- (caddy);
+\draw[arrow] (caddy) -- (panel);
+\draw[arrow] (caddy) -- (gateway);
+\draw[arrow] (gateway) -- (services);
+\draw[arrow] (jenkins.south) -- (4.3,2.05);
+\draw[arrow, dashed] (services) -- (monitoring);
+\end{tikzpicture}
+\caption{Uproszczony schemat wdrożenia prototypu}
+\label{fig:wdrozenie}
+\end{figure}
+
+\section{Podsumowanie rozdziału}
+
+Architektura systemu została podzielona na warstwy klientów, wejścia, mikroserwisów, komunikacji asynchronicznej i danych. Przyjęty podział pozwala niezależnie rozwijać usługi i dobierać technologie do charakteru zadania. Jednocześnie wprowadza koszty w postaci większej liczby kontenerów, konfiguracji i punktów awarii. W kolejnym rozdziale opisano, jak poszczególne elementy zostały zaimplementowane, zaczynając od rejestracji użytkownika i geokodowania adresu.
+
+Wybór pięciu warstw nie oznacza, że każda z nich jest niezależnie skalowana w obecnym prototypie. Wszystkie kontenery działają na jednym hoście, a bazy danych i kolejki są współdzielone przez usługi. Taki układ upraszcza wdrożenie i obniża koszt utrzymania, ale nie zapewnia wysokiej dostępności. Awaria hosta zatrzymuje cały system, a przeciążenie jednej bazy może wpłynąć na kilka usług. Rozdzielenie odpowiedzialności nadal jednak porządkuje kod i pozwala wskazać miejsce, które trzeba rozwinąć w pierwszej kolejności.
+
+Z perspektywy dalszej części pracy najważniejsze jest rozdzielenie trzech rodzajów komunikacji. Żądania użytkownika wymagają natychmiastowej odpowiedzi i przechodzą przez bramę oraz usługi synchroniczne. Zdarzenia biznesowe są przenoszone przez Kafkę i mogą być przetwarzane niezależnie od chwili ich powstania. Zadania dostarczania trafiają do RabbitMQ, gdzie ważniejsze jest potwierdzenie wysyłki niż natychmiastowy wynik. To rozdzielenie będzie widoczne w implementacji rejestracji, zgłoszeń, moderacji plików oraz wysyłki alertów.
+
+Przyjęty podział ułatwia również testowanie i rozwój. Usługę można uruchomić w izolacji, zastąpić ją atrapą albo sprawdzić jej kontrakt bez stawiania całego środowiska. Test Lab korzysta z tego w ograniczonym zakresie: uruchamia scenariusze przez bramę i zapisuje wyniki, ale nie zmienia kodu usług biznesowych. Eksperymenty obciążeniowe nie wymagają więc osobnej wersji systemu. Ograniczeniem pozostaje wspólna baza i wspólny host, więc wyniki trzeba interpretować jako pomiar prototypu, a nie gwarancję wydajności rozwiązania produkcyjnego.

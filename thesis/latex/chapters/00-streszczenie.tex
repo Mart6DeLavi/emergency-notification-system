@@ -1,0 +1,27 @@
+\begin{center}
+{\fontsize{14}{17}\selectfont\bfseries STRESZCZENIE}
+\end{center}
+
+Praca przedstawia projekt i implementację prototypu wielokanałowego systemu powiadomień kryzysowych, inspirowanego rozwiązaniem Alert RCB. System obsługuje dwa kierunki komunikacji. Użytkownik może zgłosić zdarzenie, opisać jego lokalizację i dołączyć zdjęcia lub nagrania. Operator służb ratunkowych sprawdza zgłoszenie, a po jego potwierdzeniu system publikuje alert do osób znajdujących się w zagrożonym obszarze. Komunikat trafia więc do odbiorców wyznaczonych przez operatora, a nie do wszystkich użytkowników ani wyłącznie do jednej ulicy.
+
+Architekturę oparto na mikroserwisach. Odpowiedzialność za logikę biznesową przejmują usługi napisane w Javie i Kotlinie z wykorzystaniem Spring Boot. Komponenty odpowiedzialne za routing, równoważenie obciążenia, ograniczanie liczby żądań, obsługę zgłoszeń oraz kolejkę dostarczania napisano w Rust. Komunikacja między usługami wykorzystuje dwa mechanizmy. Kafka przenosi zdarzenia biznesowe, takie jak rejestracja użytkownika, potwierdzenie zdarzenia i wynik moderacji pliku. RabbitMQ obsługuje kolejkę dostarczania powiadomień, ponieważ zadania wysyłki mają charakter operacyjny i wymagają niezależnego przetwarzania. Dane transakcyjne i przestrzenne przechowywane są w PostgreSQL z rozszerzeniem PostGIS, dokumenty i szablony w MongoDB, dane tymczasowe w Redis, a załączniki w Amazon S3.
+
+W ramach pracy powstały trzy interfejsy: panel WWW dla służb, aplikacja Android oraz aplikacja iOS. Panel umożliwia przeglądanie zgłoszeń, zmianę ich statusu, wysyłanie alertów, zarządzanie szablonami i uruchamianie testów obciążeniowych. Aplikacje mobilne pozwalają zarejestrować konto z adresem, wysłać zgłoszenie z załącznikami, sprawdzić wynik moderacji, przejrzeć historię oraz odczytać otrzymane alerty. Pliki są automatycznie analizowane przez model klasyfikacyjny NSFW uruchamiany przez ONNX Runtime i Deep Java Library. Dostęp do prywatnego zasobnika S3 odbywa się przez krótkotrwałe adresy presigned.
+
+Prototyp wdrożono na pojedynczym serwerze z użyciem Dockera, Caddy, Jenkinsa oraz zestawu Prometheus, Grafana i Loki. Testy funkcjonalne potwierdziły poprawność rejestracji, zgłaszania zdarzeń, moderacji, zmiany statusów, wysyłki e-mail i działania panelu. W testach k6 system obsłużył 150 równoczesnych użytkowników, 230\,631 żądań i około 383,8 żądań na sekundę przy 100\% poprawnych odpowiedzi; p95 wyniosło 833,4 ms. Testy wyznaczania odbiorców w promieniu pokazały wzrost ich liczby wraz z promieniem: 6 osób dla dokładnej nazwy ulicy, 7 dla 0,5 km, 9 dla 2,5 km i 10 dla 5 km. Wyniki wskazują, że mechanizm działa w badanych przypadkach, ale ujawniają też ograniczenia wynikające z jakości geokodowania oraz konfiguracji kanałów push i SMS.
+
+\clearpage
+
+\begin{otherlanguage}{english}
+\begin{center}
+{\fontsize{14}{17}\selectfont\bfseries SUMMARY}
+\end{center}
+
+The thesis presents the design and implementation of a prototype multi-channel emergency alert system inspired by the Polish Alert RCB service. The system supports communication in two directions. A user can report an incident, provide its location and attach photos or videos. A rescue operator reviews the report and, after confirmation, the system publishes an alert to people located in the affected area. The operator therefore controls the audience, so the message is not sent to every user and is not limited to a single street.
+
+The architecture is based on microservices. Business logic is implemented in Java and Kotlin services built with Spring Boot. Routing, load balancing, rate limiting, emergency request handling and the delivery worker are written in Rust. Two messaging mechanisms are used. Kafka carries business events such as user registration, emergency confirmation and file moderation results. RabbitMQ handles the notification delivery queue, because delivery tasks need independent processing and retries. Transactional and spatial data are stored in PostgreSQL with PostGIS, documents and templates in MongoDB, temporary data in Redis, and attachments in Amazon S3.
+
+Three interfaces were developed: a web panel for rescue services, an Android application and an iOS application. The panel supports report review, status changes, alert publication, template management and load-test execution. The mobile applications allow users to register with an address, submit a report with attachments, check the moderation result, browse their history and read received alerts. Uploaded files are analysed by an NSFW classification model executed through ONNX Runtime and Deep Java Library. Access to the private S3 bucket is provided through short-lived presigned URLs.
+
+The prototype was deployed on a single server using Docker, Caddy, Jenkins, Prometheus, Grafana and Loki. Functional tests confirmed registration, incident reporting, moderation, status transitions, e-mail delivery and panel operation. Load tests executed with k6 showed that the system handled 150 concurrent users, 230,631 requests and approximately 383.8 requests per second with 100\% successful responses; the p95 latency was 833.4 ms. Spatial targeting tests showed an increasing number of recipients with the radius: 6 users for an exact street match, 7 for 0.5 km, 9 for 2.5 km and 10 for 5 km. The results show that the mechanism works in the tested cases and expose limitations related to geocoding quality and the configuration of push and SMS channels.
+\end{otherlanguage}

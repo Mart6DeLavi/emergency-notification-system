@@ -1,0 +1,156 @@
+\chapter{Analiza wymagań i przegląd rozwiązań}
+
+\section{Alert RCB i istniejące rozwiązania}
+
+Alert RCB jest systemem ostrzegania ludności o sytuacjach kryzysowych, uruchamianym przez Rządowe Centrum Bezpieczeństwa \cite{rcb}. Jego najważniejszą cechą jest prostota odbioru: komunikat trafia do telefonów znajdujących się na obszarze zagrożenia i nie wymaga instalowania aplikacji ani zakładania konta. Model ten sprawdza się w sytuacjach, w których liczy się każda minuta, a odbiorca nie ma czasu na konfigurowanie usługi.
+
+Alert RCB ma zarówno zalety, jak i ograniczenia. Jest użytecznym wzorcem dla samego komunikatu: krótki tekst, jednoznaczny opis zagrożenia i wskazanie obszaru. Nie służy jednak do zbierania zgłoszeń od obywateli, moderowania zdjęć ani do pracy wielu operatorów w jednym panelu. W projekcie nie próbowano więc odtworzyć infrastruktury państwowej. Alert RCB posłużył jako punkt odniesienia dla funkcji ostrzegania, a pozostałe elementy, czyli zgłoszenia, weryfikację, załączniki i panel, zaprojektowano od podstaw.
+
+Aplikacje mobilne zwykle dają bogatszy interfejs i pozwalają wybrać kanały powiadomień, ale wymagają instalacji, rejestracji i utrzymania tokenów urządzeń. Systemy dyspozytorskie dobrze obsługują pracę operatorów, lecz są projektowane dla konkretnej organizacji i rzadko udostępniają obywatelom proste zgłaszanie zdarzeń. Prototyp opisany w pracy łączy oba kierunki: użytkownik może zgłosić zdarzenie, a operator może po weryfikacji wysłać alert do wybranej grupy odbiorców.
+
+\section{Scenariusze użycia}
+
+System obsługuje trzy główne grupy aktorów. Użytkownik mobilny rejestruje konto, podaje adres, konfiguruje kanały powiadomień, wysyła zgłoszenie z załącznikami i odbiera alerty. Operator służb ratunkowych przegląda zgłoszenia, sprawdza załączniki, zmienia status zdarzenia i publikuje komunikaty. Administrator lub tester zarządza szablonami oraz uruchamia testy obciążeniowe w module Test Lab.
+
+Podstawowy scenariusz użytkownika rozpoczyna się od rejestracji. Po zalogowaniu użytkownik widzi listę otrzymanych alertów oraz historię własnych zgłoszeń. Nowe zgłoszenie wymaga podania tytułu, opisu, adresu i dołączenia zdjęć lub nagrania. Pliki są najpierw wysyłane do systemu, a następnie poddawane moderacji. Użytkownik otrzymuje wynik dla każdego pliku: zaakceptowany albo odrzucony. Dopiero po tej weryfikacji może wysłać zgłoszenie zawierające zaakceptowane pliki.
+
+Scenariusz operatora rozpoczyna się od przeglądu zgłoszeń w panelu. Operator może otworzyć szczegóły, zobaczyć lokalizację na mapie, przejrzeć załączniki i zmienić status zgłoszenia. Po potwierdzeniu zdarzenia system publikuje alert. Operator może też wysłać komunikat ręcznie, bez zgłoszenia użytkownika, wybierając odbiorców na podstawie miasta, ulicy lub promienia wokół punktu.
+
+Rysunek~\ref{fig:przypadki-uzycia} przedstawia najważniejsze przypadki użycia i ich powiązanie z aktorami. Jest to uproszczony widok funkcji mieszczących się w zakresie pracy, a nie pełny model UML całego systemu.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize,
+  actor/.style={draw, rounded corners, fill=gray!8, minimum width=2.2cm, minimum height=0.75cm, align=center},
+  uc/.style={draw, ellipse, fill=blue!5, minimum width=3.9cm, minimum height=0.72cm, align=center}]
+\node[actor] (user) at (0,2.4) {Użytkownik};
+\node[actor] (operator) at (0,-1.0) {Operator};
+\node[actor] (admin) at (0,-4.4) {Administrator};
+
+\node[uc] (reg) at (5.5,4.2) {Rejestracja i logowanie};
+\node[uc] (report) at (5.5,3.0) {Zgłoszenie zdarzenia};
+\node[uc] (alerts) at (5.5,1.8) {Odbiór alertów};
+\node[uc] (verify) at (5.5,0.2) {Weryfikacja zgłoszenia};
+\node[uc] (broadcast) at (5.5,-1.0) {Wysyłka alertu};
+\node[uc] (history) at (5.5,-2.2) {Historia wysyłek};
+\node[uc] (templates) at (5.5,-3.6) {Zarządzanie szablonami};
+\node[uc] (tests) at (5.5,-4.8) {Testy obciążeniowe};
+
+\draw (user) -- (reg);
+\draw (user) -- (report);
+\draw (user) -- (alerts);
+\draw (operator) -- (verify);
+\draw (operator) -- (broadcast);
+\draw (operator) -- (history);
+\draw (admin) -- (templates);
+\draw (admin) -- (tests);
+\end{tikzpicture}%
+}
+\caption{Diagram przypadków użycia dla najważniejszych funkcji systemu}
+\label{fig:przypadki-uzycia}
+\end{figure}
+
+\section{Wymagania funkcjonalne}
+
+Na podstawie opisanych scenariuszy przygotowano listę wymagań funkcjonalnych. Zostały one podzielone na obszary związane z kontem, zgłoszeniami, moderacją, pracą operatora i dostarczaniem powiadomień. Tabela~\ref{tab:wymagania-funkcjonalne} zawiera wymagania, które zostały uwzględnione w prototypie.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Wymagania funkcjonalne systemu}
+\label{tab:wymagania-funkcjonalne}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+ID & Wymaganie \\
+\midrule
+F1 & Rejestracja konta z adresem: kraj, miasto, ulica i numer domu. \\
+F2 & Logowanie oraz ochrona żądań tokenem JWT. \\
+F3 & Podgląd i edycja profilu oraz ustawień kanałów: push, e-mail, SMS. \\
+F4 & Dodanie zgłoszenia z tytułem, opisem, adresem i znacznikiem czasu. \\
+F5 & Wysyłka wielu zdjęć lub nagrań w jednym żądaniu. \\
+F6 & Automatyczna moderacja każdego pliku i zwrócenie wyniku oraz poziomu pewności. \\
+F7 & Powiązanie zaakceptowanych plików z utworzonym zgłoszeniem. \\
+F8 & Obsługa statusów zgłoszenia: zgłoszone, w weryfikacji, potwierdzone, rozgłoszone, odrzucone. \\
+F9 & Panel operatora z listą zgłoszeń, szczegółami, mapą i podglądem załączników. \\
+F10 & Wysyłka alertu do wszystkich, do miasta i ulicy albo do obszaru wyznaczonego promieniem. \\
+F11 & Renderowanie szablonu i wysyłka przez kanały włączone w profilu odbiorcy. \\
+F12 & Historia alertów, historia zgłoszeń oraz statystyki dostarczania. \\
+F13 & Test Lab do uruchamiania testów obciążeniowych i przeglądania wyników. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Wymagania F1-F3 dotyczą tożsamości i preferencji użytkownika. Ich realizacja musi być spójna z modelem bezpieczeństwa, ponieważ dane adresowe są wykorzystywane później do wyznaczania strefy zagrożenia. Wymagania F4-F8 opisują najważniejszy przepływ związany ze zgłoszeniem. Wymagania F9-F12 dotyczą pracy operatora i dostarczania komunikatów. F13 ma charakter pomocniczy: pozwala sprawdzić zachowanie systemu pod obciążeniem bez ręcznego przygotowywania scenariuszy.
+
+\section{Wymagania niefunkcjonalne}
+
+Wymagania niefunkcjonalne wynikają głównie z charakteru systemu. Alert nie może być wysłany do przypadkowej osoby, a dane adresowe nie mogą być ujawnione publicznie. Jednocześnie system powinien pozostać wystarczająco szybki, aby operator mógł pracować bez oczekiwania na odpowiedź przy każdym kliknięciu. Tabela~\ref{tab:wymagania-niefunkcjonalne} podsumowuje najważniejsze założenia.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Wymagania niefunkcjonalne}
+\label{tab:wymagania-niefunkcjonalne}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+ID & Wymaganie \\
+\midrule
+N1 & Bezpieczeństwo: hasła są hashowane, a żądania wymagają ważnego tokenu JWT. \\
+N2 & Prywatność: załączniki nie są publicznie dostępne; dostęp odbywa się przez krótkotrwałe adresy. \\
+N3 & Wydajność: typowe żądania panelu powinny być obsługiwane w czasie poniżej jednej sekundy w sieci lokalnej. \\
+N4 & Skalowalność: nowe usługi można dodawać bez zmiany interfejsów klientów. \\
+N5 & Niezawodność: zdarzenia biznesowe są przenoszone przez kolejkę i mogą być przetwarzane niezależnie. \\
+N6 & Utrzymywalność: kod jest podzielony na niezależne usługi, a konfiguracja jest przekazywana przez zmienne środowiskowe. \\
+N7 & Użyteczność: panel i aplikacje mobilne mają spójny, ciemny motyw oraz czytelne stany błędów. \\
+N8 & Przenośność: całość można uruchomić na pojedynczym serwerze z Docker Compose. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Wymagania N1-N2 mają charakter krytyczny. Bez nich system nie mógłby przechowywać zgłoszeń ani adresów użytkowników. N3-N5 określają oczekiwany poziom jakości działania, ale nie definiują twardego kontraktu produkcyjnego. N6-N8 wynikają z przyjętego modelu wdrożenia i z faktu, że projekt jest prototypem.
+
+\section{Przegląd i uzasadnienie wyboru technologii}
+
+Dobór technologii wynikał z podziału odpowiedzialności, a nie z chęci użycia jak największej liczby narzędzi. Część usług wymaga dojrzałego ekosystemu Spring Boot i wygodnej pracy z bazami relacyjnymi. Inne komponenty są lekkimi usługami infrastrukturalnymi, w których liczą się przewidywalne opóźnienia i niewielki narzut pamięci. Z tego powodu backend biznesowy powstał w Javie i Kotlinie, a gateway, load balancer, rate limiter, obsługę zgłoszeń, moduł dostarczania i Test Lab napisano w Rust.
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.15}
+\caption{Warstwy technologiczne i uzasadnienie wyboru}
+\label{tab:technologie}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}p{3.0cm}X@{}}
+\toprule
+Warstwa & Wybór & Uzasadnienie \\
+\midrule
+Logika biznesowa & Java, Kotlin, Spring Boot & Dojrzały ekosystem, obsługa REST, JPA/R2DBC, bezpieczeństwa i kolejek. \\
+Usługi wydajnościowe & Rust, Axum, Tokio & Niski narzut pamięci, przewidywalne opóźnienia i dobra obsługa współbieżności. \\
+Dane relacyjne & PostgreSQL & Transakcje, spójność i szerokie wsparcie narzędziowe. \\
+Dane przestrzenne & PostGIS & Typ \texttt{GEOGRAPHY}, indeksy przestrzenne i zapytania o odległość. \\
+Dokumenty & MongoDB & Elastyczny schemat szablonów, powiadomień i wyników testów. \\
+Cache i limity & Redis & Szybkie liczniki, TTL i wspólny stan dla wielu instancji. \\
+Zdarzenia & Kafka & Trwały log zdarzeń biznesowych i niezależni konsumenci. \\
+Kolejka dostarczania & RabbitMQ & Klasyczna kolejka zadań, potwierdzenia i ponawianie wysyłki. \\
+Pliki & Amazon S3 & Skalowalne przechowywanie obiektów i prywatny dostęp przez presigned URL. \\
+Panel & Nuxt 4, Vue 3, TypeScript & Komponenty, typowanie i szybkie budowanie interfejsu operatorskiego. \\
+Mobile & SwiftUI, Kotlin, Compose & Natywne interfejsy zgodne z wymaganiami pracy. \\
+Wdrożenie & Docker, Caddy, Jenkins & Powtarzalne kontenery, TLS i automatyzacja budowania. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Wybór Javy i Kotlina wynika przede wszystkim z dojrzałości Spring Boot. Framework zapewnia gotowe mechanizmy uwierzytelniania, walidacji, dostępu do danych i integracji z Kafka oraz RabbitMQ. To pozwala skupić się na logice biznesowej, a nie na ręcznym implementowaniu infrastruktury. Kotlin został użyty w usługach, w których zwięzłość języka i bezpieczeństwo typów upraszczają kod, natomiast Java pozostała w usługach wymagających klasycznego modelu wątkowego i dostępu do wielu bibliotek.
+
+Rust pojawia się w miejscach, w których liczy się kontrola nad zużyciem zasobów. API gateway obsługuje każde żądanie użytkownika, więc jego narzut ma wpływ na cały system. Load balancer i rate limiter wykonują krótkie operacje, ale są wywoływane bardzo często. Usługa zgłoszeń i moduł dostarczania korzystają z asynchronicznych kolejek, a Test Lab uruchamia zewnętrzne procesy k6. W tych przypadkach Rust daje przewidywalne zachowanie i pozwala uniknąć dużego narzutu pamięci typowego dla maszyny wirtualnej. Ceną jest większa złożoność budowania i konieczność utrzymywania dwóch ekosystemów.
+
+Warstwa danych została podzielona według charakteru informacji. PostgreSQL przechowuje dane, które wymagają transakcji i więzów integralności: konta, profile, adresy, zgłoszenia i metadane plików. PostGIS rozszerza ten model o typ geograficzny i indeks przestrzenny, dzięki czemu zapytania o odległość nie wymagają ręcznego liczenia współrzędnych w aplikacji \cite{postgres,postgis}. MongoDB przyjmuje dokumenty o zmiennym kształcie: szablony, powiadomienia, historię broadcastów i wyniki testów. Redis jest używany do danych tymczasowych, takich jak liczniki rate limitera i cache szablonów. Amazon S3 przechowuje pliki binarne, ponieważ trzymanie ich w bazie relacyjnej pogorszyłoby wydajność i utrudniło skalowanie.
+
+Podział komunikacji na Kafka i RabbitMQ również wynika z różnych zadań. Kafka jest logiem zdarzeń biznesowych. Zdarzenie `user.registered` może być przeczytane przez usługę profilu, a `emergency.confirmed` przez usługę powiadomień. Kafka pozwala wielu konsumentom odczytywać ten sam temat niezależnie i zachowuje historię zdarzeń \cite{kafka}. RabbitMQ jest natomiast kolejką zadań: każde powiadomienie jest osobnym komunikatem do przetworzenia przez worker dostarczania. Potwierdzenia i możliwość ponowienia są tu ważniejsze niż przechowywanie całej historii zdarzeń \cite{rabbitmq}. Rozdzielenie tych dwóch mechanizmów pozwala uniknąć sytuacji, w której kolejka wysyłki blokuje przetwarzanie zdarzeń biznesowych.
+
+Panel WWW został oparty na Nuxt 4 i Vue 3, ponieważ pozwalają one połączyć komponenty interaktywne z typowaniem TypeScript i stosunkowo szybkim rozwojem interfejsu \cite{nuxt,vue}. Aplikacje mobilne wykonano natywnie: Android w Kotlinie z Compose, iOS w SwiftUI \cite{android,compose,swiftui}. Podejście natywne jest zgodne z założeniami pracy i daje dostęp do natywnych mechanizmów przechowywania tokenów, wyboru plików i obsługi powiadomień. Alternatywą mogło być rozwiązanie cross-platformowe, ale wtedy trzeba by zaakceptować dodatkową warstwę abstrakcji i ograniczenia dostępu do funkcji systemowych.
+
+\section{Podsumowanie rozdziału}
+
+W rozdziale przedstawiono problem, punkt odniesienia w postaci Alert RCB, scenariusze użycia oraz wymagania funkcjonalne i niefunkcjonalne. Uzasadniono również podział technologiczny: Spring Boot dla logiki biznesowej, Rust dla usług infrastrukturalnych i wydajnościowych, PostgreSQL z PostGIS dla danych relacyjnych i przestrzennych, MongoDB dla dokumentów, Redis dla danych tymczasowych oraz S3 dla plików. Przyjęty podział będzie podstawą architektury opisanej w rozdziale trzecim.
